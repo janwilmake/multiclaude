@@ -63,7 +63,8 @@ SLOTS="${CCA_SLOTS:-10}"
 CLOSE_DELAY="${CCA_CLOSE_DELAY:-15}"
 GRACE="${CCA_GRACE:-120}"
 # --non-interactive only. Seconds after the agent stops talking that its
-# background work may keep the session alive, so a hung job frees the slot.
+# background work may keep the session alive, so a hung job frees the slot;
+# before the agent first stops talking, seconds after it starts.
 MAX_BUSY="${CCA_MAX_BUSY:-7200}"
 
 # Linux has no Terminal.app, no AppleScript and no APFS clonefile. There the
@@ -267,6 +268,16 @@ busy() {
   return 0
 }
 (
+  # finish MESSAGE: ends the session. The launcher prints the reason once
+  # claude has left the screen, and kills this loop as soon as claude exits.
+  finish() {
+    echo "\$1" > "$MARK.ended"
+    groups="\$(busy "\$cpid" | sed -n 's/^shell job, process group //p')"
+    kill "\$cpid"
+    for g in \$groups; do kill -- -"\$g" 2>/dev/null; done
+    exit 0
+  }
+  born="\$(date +%s)"
   # The Stop hook touches the marker every time the agent stops talking, also
   # when it stops to wait for its own background work. End the session only
   # once the marker has stayed still and nothing ran in the background for
@@ -295,13 +306,14 @@ busy() {
         msg="$NAME finished and nobody replied for ${GRACE}s — session ended."
         break
       done
-      # The launcher prints the reason once claude has left the screen, and
-      # kills this loop as soon as claude exits.
-      echo "\$msg" > "$MARK.ended"
-      groups="\$(busy "\$cpid" | sed -n 's/^shell job, process group //p')"
-      kill "\$cpid"
-      for g in \$groups; do kill -- -"\$g" 2>/dev/null; done
-      exit 0
+      finish "\$msg"
+    fi
+    # No turn has ended yet. A first turn that hangs, or hooks that never
+    # loaded, never mark a stop, so the cap counts from the start.
+    if [ \$(( \$(date +%s) - born )) -ge $MAX_BUSY ]; then
+      cpid="\$(pgrep -P \$SELF -x claude | head -1)"
+      [ -n "\$cpid" ] || exit 0
+      finish "$NAME had not stopped talking ${MAX_BUSY}s after it started (CCA_MAX_BUSY) — session ended."
     fi
     sleep 5
   done

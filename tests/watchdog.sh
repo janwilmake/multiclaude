@@ -5,7 +5,7 @@
 # starts no screen session, so live agent-N sessions and markers are never
 # touched. The generated launcher is then run in the foreground.
 #
-#   bash tests/watchdog.sh        # about three minutes
+#   bash tests/watchdog.sh        # about four minutes
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
@@ -54,6 +54,9 @@ case "$STUB_MODE" in
     sleep "$STUB_TURN" & kids=$!; wait $kids ;;
   # An API error ends the turn: StopFailure, not Stop.
   apierror) hook StopFailure; sleep 60 & kids="$kids $!"; wait; exit 0 ;;
+  # The first turn never ends: a tool call that hangs, or hooks that never
+  # loaded. No Stop is ever marked; the stub gives up on its own at STUB_JOB.
+  firstturn) sleep "$STUB_JOB" & kids=$!; wait $kids; echo exited >> "$STUB_LOG"; exit 0 ;;
 esac
 hook Stop
 sleep 100000 & kids="$kids $!"
@@ -105,6 +108,8 @@ run mcp-server-does-not-count        mcp      $GRACE 16
 run background-subagent-holds-it     subagent $(( 15 + GRACE - 1 )) $(( 15 + GRACE + 11 ))
 run woken-turn-is-not-killed         resume   $(( 5 + 15 + GRACE - 1 )) $(( 5 + 15 + GRACE + 11 )) 5 15
 run api-error-ends-after-grace       apierror $GRACE 16
+run hung-first-turn-killed-at-max    firstturn $(( MAX_BUSY - 1 )) $(( MAX_BUSY + 10 )) $(( MAX_BUSY + 30 ))
 
 grep -q CCA_MAX_BUSY "$TMP/hung-job-killed-at-max-busy/out" || { echo "FAIL hung job: no CCA_MAX_BUSY line"; fail=1; }
+grep -q CCA_MAX_BUSY "$TMP/hung-first-turn-killed-at-max/out" || { echo "FAIL hung first turn: no CCA_MAX_BUSY line"; fail=1; }
 exit $fail
